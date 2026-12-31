@@ -101,7 +101,7 @@ The pre-push hook does not pass it (DEC-021).
 |---|---|
 | Version | 0.3.0 (tagged on merge) |
 | Last audit | not yet audited |
-| Tests | 217 static tests: 55 gate behaviour cases, 98 analyzer rule cases, 64 unbranded file checks |
+| Tests | 236 static tests: 69 gate behaviour cases, 98 analyzer rule cases, 66 unbranded file checks, 3 version checks |
 | Open items | See [Docs/SECURITY.md](Docs/SECURITY.md#open-items) |
 
 ## Licence
