@@ -82,8 +82,8 @@
     unstaged changes, and untracked files. Baseline entries for other files are left
     out. GK03 analyzes every file instead, and says why, when the repository has no
     commits, when git cannot list the changes, or when the change touches the kit's
-    Analyzer folder, the baseline or gate.config.psd1. For local runs only; CI does
-    not pass it, so every pull request analyzes every file (DEC-027).
+    Analyzer folder, the baseline or gate.config.psd1. The CI templates and the pre-push
+    hook do not pass it; a repository may pass it in CI (DEC-027).
 
 .PARAMETER Timestamp
     Start every line the gate prints with the UTC time, as yyyy-MM-ddTHH:mm:ssZ, and
@@ -307,7 +307,7 @@ if ($null -ne $analysis) {
     else { "$($compared.New.Count) new finding(s) over $($analysis.FileCount) files" }
     if ($compared.Held -gt 0) { $summary += "; $($compared.Held) held by the baseline" }
     if ($compared.Shrinkable.Count -gt 0) { $summary += "; the baseline can shrink for $($compared.Shrinkable.Count) file and rule pair(s): run $kitPath/Scripts/Update-AnalyzerBaseline.ps1" }
-    if ($partial) { $summary += '; CI analyzes every file' }
+    if ($partial) { $summary += '; other files not analyzed' }
     $summary += $changedNote
     Add-Result -Id 'GK03' -Name 'analyzer' -Passed ($compared.New.Count -eq 0) -Summary $summary -Detail $detail
 }

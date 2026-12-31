@@ -13,7 +13,7 @@ All notable changes to this kit are recorded here. The format follows
 - `Invoke-Gate.ps1 -Changed`: GK03 analyzes only the files the change touches, and
   leaves the baseline entries of other files out. It analyzes every file, and says
   why, when the change touches the analyzer settings, the baseline or the config.
-  For local runs; CI does not pass it (DEC-027).
+  The CI templates do not pass it; a repository may (DEC-027).
 
 ## [0.2.1] - 2026-12-31
 

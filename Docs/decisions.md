@@ -483,17 +483,21 @@ changes, and untracked files. Baseline entries for other files are left out of t
 comparison. GK03 analyzes every file, and its summary says why, when the repository
 has no commits, when git cannot list the changes, or when the change touches the
 kit's `Analyzer` folder, the baseline or `gate.config.psd1`. A partial run's summary
-ends with "CI analyzes every file". The CI templates and the pre-push hook do not pass
-it.
+ends with "other files not analyzed". A repository may pass it in CI; the CI templates
+and the pre-push hook do not.
 
 **Why:** GK03 runs PSScriptAnalyzer once per file, and on a large repository that
 takes minutes while a change touches a handful of files. The findings of one file do
 not depend on another, so analyzing the changed files finds every new finding the
 change brings, except when the rules, the settings or the baseline change; those
 cases fall back to every file. Leaving out the baseline entries of files not analyzed
-keeps those files from being reported as shrinkable. CI still analyzes every file, so
-nothing a partial run misses reaches a merge.
+keeps those files from being reported as shrinkable. A repository whose pull-request
+build is mostly the analyzer passes it in CI: a new finding needs a changed file or a
+changed rule, and a changed rule analyzes every file. What it gives up is a finding in an
+unchanged file that only a new PSScriptAnalyzer version reports, found when that file
+next changes or when a run without `-Changed` analyzes it.
 
-**Rules out:** `-Changed` in CI; a `Quick` entry for it; a cache of earlier findings.
+**Rules out:** `-Changed` in the CI templates by default; a `Quick` entry for it; a
+cache of earlier findings.
 
 **Enforced by:** the gate tests under "GK03 analyzer with -Changed".

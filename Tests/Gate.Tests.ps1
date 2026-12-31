@@ -236,12 +236,12 @@ Describe 'Invoke-Gate' -Tag 'Static' {
             }
         }
 
-        It 'analyzes only the files the branch changed, and says CI analyzes every file' {
+        It 'analyzes only the files the branch changed, and says the other files were not analyzed' {
             $repo = New-ChangedRepo -Name 'changedclean'
             Set-FixtureFile -Repo $repo -Path 'source/Get-Clean.ps1' -Text $script:cleanText
             $null = Save-FixtureCommit -Repo $repo -Message 'feat: add a clean file'
             $result = Invoke-FixtureGate -Repo $repo -Argument @('-Changed', '-Base', 'main')
-            $result.Text | Should -Match '\[PASS\] GK03 analyzer : 0 new finding\(s\) over 1 changed of 2 files; CI analyzes every file'
+            $result.Text | Should -Match '\[PASS\] GK03 analyzer : 0 new finding\(s\) over 1 changed of 2 files; other files not analyzed'
             $result.Text | Should -Not -Match 'Measure-AN008UsePSItem'
             $result.ExitCode | Should -Be 0
 
@@ -284,7 +284,7 @@ Describe 'Invoke-Gate' -Tag 'Static' {
             Set-FixtureFile -Repo $repo -Path 'notes.txt' -Text "notes`n"
             $null = Save-FixtureCommit -Repo $repo -Message 'docs: add notes'
             $result = Invoke-FixtureGate -Repo $repo -Argument @('-Changed', '-Base', 'main')
-            $result.Text | Should -Match '\[PASS\] GK03 analyzer : no changed files to analyze \(0 of 1\); CI analyzes every file'
+            $result.Text | Should -Match '\[PASS\] GK03 analyzer : no changed files to analyze \(0 of 1\); other files not analyzed'
             $result.ExitCode | Should -Be 0
         }
 
@@ -300,7 +300,7 @@ Describe 'Invoke-Gate' -Tag 'Static' {
             Set-FixtureFile -Repo $repo -Path 'source/Get-Clean.ps1' -Text $script:cleanText
             $null   = Save-FixtureCommit -Repo $repo -Message 'feat: add a clean file'
             $result = Invoke-FixtureGate -Repo $repo -Argument @('-Changed', '-Base', 'main')
-            $result.Text | Should -Match '\[PASS\] GK03 analyzer : 0 new finding\(s\) over 1 changed of 2 files; CI analyzes every file'
+            $result.Text | Should -Match '\[PASS\] GK03 analyzer : 0 new finding\(s\) over 1 changed of 2 files; other files not analyzed'
             $result.Text | Should -Not -Match 'the baseline can shrink'
             $result.ExitCode | Should -Be 0
         }
