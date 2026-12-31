@@ -478,11 +478,15 @@ CF-003 test for the key with `Version.FromCommits`.
 ## DEC-027 — -Changed analyzes the changed files only, for local runs
 
 `Invoke-Gate.ps1 -Changed` runs GK03 over the files under `Analyzer.Paths` that the
-change touches: the files the commits in the GK06 range changed, staged and unstaged
-changes, and untracked files. Baseline entries for other files are left out of the
-comparison. GK03 analyzes every file, and its summary says why, when the repository
-has no commits, when git cannot list the changes, or when the change touches the
-kit's `Analyzer` folder, the baseline or `gate.config.psd1`. A partial run's summary
+change touches. With `-Base`, those are the files that differ between the merge base of
+HEAD and the base, and the working tree; without it, the files the commits not yet on a
+remote changed, a merge counted against its first parent only, and staged and unstaged
+changes. Untracked files count in both. A merge of the base into the branch, or a subtree
+merge, therefore adds only the files it brings. Baseline entries for other files are left
+out of the comparison. GK03 analyzes every file, and its summary says why, when the
+repository has no commits, when git cannot list the changes, or when the change touches
+the kit's `Analyzer` folder, its `Scripts/Invoke-Gate.ps1` (the analyzer version pin) or
+`Scripts/Lib/GateLib.ps1` (the settings it builds), the baseline or `gate.config.psd1`. A partial run's summary
 ends with "other files not analyzed". A repository may pass it in CI; the CI templates
 and the pre-push hook do not.
 

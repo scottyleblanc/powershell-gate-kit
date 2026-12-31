@@ -585,12 +585,14 @@ function Get-GateChangedPath {
     .SYNOPSIS
         Lists the files a local change touches, for GK03 with -Changed (DEC-027).
     .DESCRIPTION
-        Returns every path that a commit in the range changed, every staged or
-        unstaged change against HEAD, and every untracked file git does not ignore.
-        Without a base, the range is the commits not yet on a remote; with one, the
-        commits the branch adds to it. Merge commits list their changes against each
-        parent, so a merge adds paths rather than hides them. A path deleted from the
-        working tree is still listed; the analyzer finds no file for it.
+        With a base, returns every path that differs between the merge base of HEAD
+        and the base, and the working tree, staged and unstaged changes included:
+        exactly what the branch changes, so a merge of the base into the branch or a
+        subtree merge adds only the paths it brings. Without a base, returns every
+        path that a commit not yet on a remote changed, a merge listed against its
+        first parent only, and every staged or unstaged change against HEAD. Both add
+        every untracked file git does not ignore. A path deleted from the working tree
+        is still listed; the analyzer finds no file for it.
     .PARAMETER Git
         The git executable.
     .PARAMETER RepoRoot
@@ -630,17 +632,31 @@ function Get-GateChangedPath {
     $null = & $Git @common rev-parse --verify --quiet 'HEAD^{commit}' 2>$null
     if ($LASTEXITCODE -ne 0) { return [PSCustomObject]@{ Paths = @(); Problem = 'no commits yet' } }
 
-    $range = if ($Base) { @('HEAD', '--not', $Base) } else { @('HEAD', '--not', '--remotes') }
-    $lists = @(
-        , (@('log', '-m', '--name-only', '--format=') + $range)
-        , @('diff', '--name-only', 'HEAD')
-        , @('ls-files', '--others', '--exclude-standard')
-    )
+    $mergeBase = $null
+    if ($Base) {
+        $mergeBase = @(& $Git @common merge-base HEAD $Base 2>$null) | Select-Object -First 1
+        if ($LASTEXITCODE -ne 0 -or -not $mergeBase) {
+            return [PSCustomObject]@{ Paths = @(); Problem = "no merge base between HEAD and $Base" }
+        }
+    }
+    $lists = if ($Base) {
+        @(
+            , @('diff', '--name-only', [string]$mergeBase)
+            , @('ls-files', '--others', '--exclude-standard')
+        )
+    }
+    else {
+        @(
+            , @('log', '--diff-merges=first-parent', '--name-only', '--format=', 'HEAD', '--not', '--remotes')
+            , @('diff', '--name-only', 'HEAD')
+            , @('ls-files', '--others', '--exclude-standard')
+        )
+    }
     $paths = [System.Collections.Generic.List[string]]::new()
     foreach ($list in $lists) {
         $out = @(& $Git @common @list 2>$null)
         if ($LASTEXITCODE -ne 0) { return [PSCustomObject]@{ Paths = @(); Problem = 'git could not list the changed files' } }
-        foreach ($line in $out) { if ("$line".Trim()) { $paths.Add("$line".Trim()) } }
+        foreach ($line in $out) { if (-not [string]::IsNullOrWhiteSpace("$line")) { $paths.Add("$line") } }
     }
 
     [PSCustomObject]@{ Paths = @($paths | Sort-Object -Unique); Problem = $null }

@@ -82,7 +82,10 @@
     unstaged changes, and untracked files. Baseline entries for other files are left
     out. GK03 analyzes every file instead, and says why, when the repository has no
     commits, when git cannot list the changes, or when the change touches the kit's
-    Analyzer folder, the baseline or gate.config.psd1. The CI templates and the pre-push
+    Analyzer folder, Scripts/Invoke-Gate.ps1 or Scripts/Lib/GateLib.ps1, the baseline or
+    gate.config.psd1. With -Base, the changed files are those that differ between the
+    merge base and the working tree, so a merge of the base or a subtree merge adds only
+    what it brings. The CI templates and the pre-push
     hook do not pass it; a repository may pass it in CI (DEC-027).
 
 .PARAMETER Timestamp
@@ -276,7 +279,9 @@ else {
     if ($Changed) {
         $changedFiles = if ($null -eq $git) { [PSCustomObject]@{ Paths = @(); Problem = 'git is not on PATH' } } else { Get-GateChangedPath -Git $git.Source -RepoRoot $repoRoot -Base $Base }
         $kitFolder    = [System.IO.Path]::GetRelativePath($repoRoot, $kitRoot).Replace('\', '/')
-        $analyzerKeys = @(if ($kitFolder -eq '.') { 'Analyzer/' } else { "$kitFolder/Analyzer/" }; 'gate.config.psd1'; 'Gate/gate.config.psd1'; [string]$config.Analyzer.Baseline)
+        # The kit's rules and settings, the analyzer version pin (Invoke-Gate.ps1) and the settings it builds (GateLib.ps1).
+        $kitPrefix    = if ($kitFolder -eq '.') { '' } else { "$kitFolder/" }
+        $analyzerKeys = @("${kitPrefix}Analyzer/", "${kitPrefix}Scripts/Invoke-Gate.ps1", "${kitPrefix}Scripts/Lib/GateLib.ps1", 'gate.config.psd1', 'Gate/gate.config.psd1', [string]$config.Analyzer.Baseline)
         $wideChange   = @(Select-GateChangedPath -Changed $changedFiles.Paths -Inputs @($analyzerKeys | Where-Object { $PSItem }))
         if ($changedFiles.Problem) { $changedNote = "; -Changed analyzed every file: $($changedFiles.Problem)" }
         elseif ($wideChange.Count -gt 0) { $changedNote = "; -Changed analyzed every file: the change touches $($wideChange[0])" }
