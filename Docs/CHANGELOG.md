@@ -6,6 +6,8 @@ All notable changes to this kit are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-31
+
 ### Added
 
 - KT-002 (`Tests/KitVersion.Tests.ps1`): the `Version` row in `README.md` and
@@ -22,6 +24,7 @@ All notable changes to this kit are recorded here. The format follows
 
 - `README.md` and `Docs/SECURITY.md` name the kit's version, 0.2.0, in their
   `Version` row. `Docs/VERSIONING.md` adds both rows to the release step.
+- `.githooks/pre-push` runs the kit's own `Scripts/Invoke-Gate.ps1 -Quick` again.
 
 ## [0.2.0] - 2026-11-22
 
