@@ -5,7 +5,7 @@
 | Version | 0.3.0 (tagged on merge) |
 | Last audit | not yet audited |
 | Findings resolved | none recorded |
-| Tests | 236 static tests |
+| Tests | 240 static tests |
 
 ## 1. Secret scanning
 
