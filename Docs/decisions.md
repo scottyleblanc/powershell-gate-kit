@@ -474,3 +474,34 @@ differs from the manifest; when git cannot list them, it fails closed.
 
 **Enforced by:** the gate tests under "GK09 version" for `Version.Unreleased`, and the
 CF-003 test for the key with `Version.FromCommits`.
+
+## DEC-027 — -Changed analyzes the changed files only, for local runs
+
+`Invoke-Gate.ps1 -Changed` runs GK03 over the files under `Analyzer.Paths` that the
+change touches. With `-Base`, those are the files that differ between the merge base of
+HEAD and the base, and the working tree; without it, the files the commits not yet on a
+remote changed, a merge counted against its first parent only, and staged and unstaged
+changes. Untracked files count in both. A merge of the base into the branch, or a subtree
+merge, therefore adds only the files it brings. Baseline entries for other files are left
+out of the comparison. GK03 analyzes every file, and its summary says why, when the
+repository has no commits, when git cannot list the changes, or when the change touches
+the kit's `Analyzer` folder, its `Scripts/Invoke-Gate.ps1` (the analyzer version pin) or
+`Scripts/Lib/GateLib.ps1` (the settings it builds), the baseline or `gate.config.psd1`. A partial run's summary
+ends with "other files not analyzed". A repository may pass it in CI; the CI templates
+and the pre-push hook do not.
+
+**Why:** GK03 runs PSScriptAnalyzer once per file, and on a large repository that
+takes minutes while a change touches a handful of files. The findings of one file do
+not depend on another, so analyzing the changed files finds every new finding the
+change brings, except when the rules, the settings or the baseline change; those
+cases fall back to every file. Leaving out the baseline entries of files not analyzed
+keeps those files from being reported as shrinkable. A repository whose pull-request
+build is mostly the analyzer passes it in CI: a new finding needs a changed file or a
+changed rule, and a changed rule analyzes every file. What it gives up is a finding in an
+unchanged file that only a new PSScriptAnalyzer version reports, found when that file
+next changes or when a run without `-Changed` analyzes it.
+
+**Rules out:** `-Changed` in the CI templates by default; a `Quick` entry for it; a
+cache of earlier findings.
+
+**Enforced by:** the gate tests under "GK03 analyzer with -Changed".

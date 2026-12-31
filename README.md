@@ -15,7 +15,8 @@ forbid.
 
 The pre-push hook runs the same command with `-Quick`, which skips the slow checks the
 config lists, such as the analyzer; the secret checks always run there. CI runs every
-check on each pull request, so nothing is skipped before a merge.
+check on each pull request, so nothing is skipped before a merge. A run can pass
+`-Changed` to run the analyzer over the changed files only, in CI too (DEC-027).
 
 `-Base` is the branch the pull request merges into, as a git revision such as
 `origin/main`. CI passes it. The pre-push hook does not. With it, GK06 and GK07 scan
@@ -98,9 +99,9 @@ The pre-push hook does not pass it (DEC-021).
 
 | Item | Value |
 |---|---|
-| Version | 0.2.1 (tagged on merge) |
+| Version | 0.3.0 (tagged on merge) |
 | Last audit | not yet audited |
-| Tests | 217 static tests: 55 gate behaviour cases, 98 analyzer rule cases, 64 unbranded file checks |
+| Tests | 240 static tests: 73 gate behaviour cases, 98 analyzer rule cases, 66 unbranded file checks, 3 version checks |
 | Open items | See [Docs/SECURITY.md](Docs/SECURITY.md#open-items) |
 
 ## Licence

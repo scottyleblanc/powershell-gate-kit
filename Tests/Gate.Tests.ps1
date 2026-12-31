@@ -217,6 +217,181 @@ Describe 'Invoke-Gate' -Tag 'Static' {
         }
     }
 
+    Context 'GK03 analyzer with -Changed' {
+
+        BeforeAll {
+            # A finding in a file main already holds, and no review check, so -Base runs clean.
+            $script:changedConfig = "@{ SchemaVersion = 1; Checks = @{ Review = `$false }; Analyzer = @{ Paths = @('source') } }"
+            $script:dirtyText     = "function Get-Thing { param([string]`$Name) 1..3 | ForEach-Object { `$_ } }`n"
+            $script:cleanText     = "#Requires -Version 7.6`n`$null = 1`n"
+
+            # A repository whose main holds the dirty file, on a branch 'work' with nothing new yet.
+            function New-ChangedRepo {
+                param([string]$Name, [string]$Config = $script:changedConfig)
+                $repo = New-FixtureRepo -Name $Name -Config $Config
+                Set-FixtureFile -Repo $repo -Path 'source/Get-Thing.ps1' -Text $script:dirtyText
+                $null = Save-FixtureCommit -Repo $repo -Message 'chore: start'
+                $null = Invoke-FixtureGit -Repo $repo -Argument @('switch', '--quiet', '-c', 'work')
+                $repo
+            }
+        }
+
+        It 'analyzes only the files the branch changed, and says the other files were not analyzed' {
+            $repo = New-ChangedRepo -Name 'changedclean'
+            Set-FixtureFile -Repo $repo -Path 'source/Get-Clean.ps1' -Text $script:cleanText
+            $null = Save-FixtureCommit -Repo $repo -Message 'feat: add a clean file'
+            $result = Invoke-FixtureGate -Repo $repo -Argument @('-Changed', '-Base', 'main')
+            $result.Text | Should -Match '\[PASS\] GK03 analyzer : 0 new finding\(s\) over 1 changed of 2 files; other files not analyzed'
+            $result.Text | Should -Not -Match 'Measure-AN008UsePSItem'
+            $result.ExitCode | Should -Be 0
+
+            $result = Invoke-FixtureGate -Repo $repo -Argument @('-Base', 'main')
+            $result.Text | Should -Match 'source/Get-Thing.ps1:\d+ Measure-AN008UsePSItem'
+            $result.ExitCode | Should -Be 1
+        }
+
+        It 'fails a finding in a committed, a staged, or an untracked changed file' {
+            $repo = New-ChangedRepo -Name 'changeddirty'
+            Set-FixtureFile -Repo $repo -Path 'source/Get-Committed.ps1' -Text ($script:cleanText + "if (`$env:OS) { 1 }`n")
+            $null = Save-FixtureCommit -Repo $repo -Message 'feat: add a file'
+            Set-FixtureFile -Repo $repo -Path 'source/Get-Staged.ps1' -Text ($script:cleanText + "if (`$env:OS) { 2 }`n")
+            $null = Invoke-FixtureGit -Repo $repo -Argument @('add', 'source/Get-Staged.ps1')
+            Set-FixtureFile -Repo $repo -Path 'source/Get-Untracked.ps1' -Text ($script:cleanText + "if (`$env:OS) { 3 }`n")
+            $result = Invoke-FixtureGate -Repo $repo -Argument @('-Changed', '-Base', 'main')
+            $result.Text | Should -Match '\[FAIL\] GK03 analyzer : \d+ new finding\(s\) over 3 changed of 4 files'
+            foreach ($name in 'Get-Committed', 'Get-Staged', 'Get-Untracked') {
+                $result.Text | Should -Match "source/$name.ps1:\d+ Measure-AN003PlatformFromAutomaticVariable"
+            }
+            $result.Text | Should -Not -Match 'source/Get-Thing.ps1'
+            $result.ExitCode | Should -Be 1
+        }
+
+        It 'without -Base, analyzes the files of commits not yet on a remote' {
+            $repo   = New-ChangedRepo -Name 'changedremote'
+            $remote = Join-Path -Path $TestDrive -ChildPath 'changedremote.git'
+            $null   = Invoke-FixtureGit -Repo $TestDrive -Argument @('init', '--quiet', '--bare', $remote)
+            $null   = Invoke-FixtureGit -Repo $repo -Argument @('remote', 'add', 'origin', $remote)
+            $null   = Invoke-FixtureGit -Repo $repo -Argument @('push', '--quiet', 'origin', 'work')
+            Set-FixtureFile -Repo $repo -Path 'source/Get-Clean.ps1' -Text $script:cleanText
+            $null   = Save-FixtureCommit -Repo $repo -Message 'feat: add a clean file'
+            $result = Invoke-FixtureGate -Repo $repo -Argument @('-Changed')
+            $result.Text | Should -Match '\[PASS\] GK03 analyzer : 0 new finding\(s\) over 1 changed of 2 files'
+            $result.ExitCode | Should -Be 0
+        }
+
+        It 'reports no changed files when the branch changes none under Analyzer.Paths' {
+            $repo = New-ChangedRepo -Name 'changednone'
+            Set-FixtureFile -Repo $repo -Path 'notes.txt' -Text "notes`n"
+            $null = Save-FixtureCommit -Repo $repo -Message 'docs: add notes'
+            $result = Invoke-FixtureGate -Repo $repo -Argument @('-Changed', '-Base', 'main')
+            $result.Text | Should -Match '\[PASS\] GK03 analyzer : no changed files to analyze \(0 of 1\); other files not analyzed'
+            $result.ExitCode | Should -Be 0
+        }
+
+        It 'leaves the baseline entries of files it did not analyze out of the shrink report' {
+            $config = "@{ SchemaVersion = 1; Checks = @{ Review = `$false }; Analyzer = @{ Paths = @('source'); Baseline = 'gate/analyzer-baseline.psd1' } }"
+            $repo   = New-ChangedRepo -Name 'changedbaseline' -Config $config
+            $update = Join-Path -Path $repo -ChildPath 'tools' -AdditionalChildPath 'gate', 'Scripts', 'Update-AnalyzerBaseline.ps1'
+            $null   = & pwsh -NoProfile -File $update 2>&1
+            $LASTEXITCODE | Should -Be 0
+            $null   = Invoke-FixtureGit -Repo $repo -Argument @('switch', '--quiet', 'main')
+            $null   = Save-FixtureCommit -Repo $repo -Message 'chore: record the baseline'
+            $null   = Invoke-FixtureGit -Repo $repo -Argument @('switch', '--quiet', '-C', 'work')
+            Set-FixtureFile -Repo $repo -Path 'source/Get-Clean.ps1' -Text $script:cleanText
+            $null   = Save-FixtureCommit -Repo $repo -Message 'feat: add a clean file'
+            $result = Invoke-FixtureGate -Repo $repo -Argument @('-Changed', '-Base', 'main')
+            $result.Text | Should -Match '\[PASS\] GK03 analyzer : 0 new finding\(s\) over 1 changed of 2 files; other files not analyzed'
+            $result.Text | Should -Not -Match 'the baseline can shrink'
+            $result.ExitCode | Should -Be 0
+        }
+
+        It 'analyzes every file, and says why, when the change touches gate.config.psd1, the baseline or the kit''s Analyzer folder' {
+            $repo = New-ChangedRepo -Name 'changedwide'
+            Set-FixtureFile -Repo $repo -Path 'gate.config.psd1' -Text ($script:changedConfig + "`n")
+            $null = Save-FixtureCommit -Repo $repo -Message 'chore: touch the config'
+            $result = Invoke-FixtureGate -Repo $repo -Argument @('-Changed', '-Base', 'main')
+            $result.Text | Should -Match '\[FAIL\] GK03 analyzer : \d+ new finding\(s\) over 1 files; -Changed analyzed every file: the change touches gate.config.psd1'
+            $result.Text | Should -Match 'source/Get-Thing.ps1:\d+ Measure-AN008UsePSItem'
+            $result.ExitCode | Should -Be 1
+
+            $repo = New-ChangedRepo -Name 'changedrules'
+            $rule = Join-Path -Path $repo -ChildPath 'tools' -AdditionalChildPath 'gate', 'Analyzer', 'AnalyzerSettings.psd1'
+            Add-Content -LiteralPath $rule -Value '# touched' -Encoding UTF8
+            $result = Invoke-FixtureGate -Repo $repo -Argument @('-Changed', '-Base', 'main')
+            $result.Text | Should -Match '-Changed analyzed every file: the change touches tools/gate/Analyzer/AnalyzerSettings.psd1'
+            $result.ExitCode | Should -Be 1
+        }
+
+        It 'with -Base, takes only the files a subtree-style merge brings, not the whole tree of its other parent' {
+            $repo = New-ChangedRepo -Name 'changedsubtree'
+            # An unrelated history, as a vendored kit pulled with git subtree has.
+            $null = Invoke-FixtureGit -Repo $repo -Argument @('switch', '--quiet', '--orphan', 'vendor')
+            Set-FixtureFile -Repo $repo -Path 'vendor/readme.txt' -Text "vendored`n"
+            $null = Save-FixtureCommit -Repo $repo -Message 'chore: vendor'
+            $null = Invoke-FixtureGit -Repo $repo -Argument @('switch', '--quiet', 'work')
+            $null = Invoke-FixtureGit -Repo $repo -Argument @('merge', '--quiet', '--allow-unrelated-histories', '--no-edit', 'vendor')
+            $result = Invoke-FixtureGate -Repo $repo -Argument @('-Changed', '-Base', 'main')
+            $result.Text | Should -Match '\[PASS\] GK03 analyzer : no changed files to analyze \(0 of 1\); other files not analyzed'
+            $result.Text | Should -Not -Match '-Changed analyzed every file'
+            $result.ExitCode | Should -Be 0
+        }
+
+        It 'with -Base, leaves out what a merge of the base into the branch brings' {
+            $repo = New-ChangedRepo -Name 'changedmergebase'
+            Set-FixtureFile -Repo $repo -Path 'source/Get-Clean.ps1' -Text $script:cleanText
+            $null = Save-FixtureCommit -Repo $repo -Message 'feat: add a clean file'
+            $null = Invoke-FixtureGit -Repo $repo -Argument @('switch', '--quiet', 'main')
+            Set-FixtureFile -Repo $repo -Path 'source/Get-Later.ps1' -Text ($script:cleanText + "if (`$env:OS) { 1 }`n")
+            $null = Save-FixtureCommit -Repo $repo -Message 'feat: a later change on main'
+            $null = Invoke-FixtureGit -Repo $repo -Argument @('switch', '--quiet', 'work')
+            $null = Invoke-FixtureGit -Repo $repo -Argument @('merge', '--quiet', '--no-edit', 'main')
+            $result = Invoke-FixtureGate -Repo $repo -Argument @('-Changed', '-Base', 'main')
+            $result.Text | Should -Match '\[PASS\] GK03 analyzer : 0 new finding\(s\) over 1 changed of 3 files; other files not analyzed'
+            $result.Text | Should -Not -Match 'source/Get-Later.ps1'
+            $result.ExitCode | Should -Be 0
+        }
+
+        It 'without -Base, lists an unpushed subtree-style merge against its first parent only' {
+            $repo   = New-ChangedRepo -Name 'changedsubtreeremote'
+            $remote = Join-Path -Path $TestDrive -ChildPath 'changedsubtreeremote.git'
+            $null   = Invoke-FixtureGit -Repo $TestDrive -Argument @('init', '--quiet', '--bare', $remote)
+            $null   = Invoke-FixtureGit -Repo $repo -Argument @('remote', 'add', 'origin', $remote)
+            $null   = Invoke-FixtureGit -Repo $repo -Argument @('push', '--quiet', 'origin', 'work')
+            $null   = Invoke-FixtureGit -Repo $repo -Argument @('switch', '--quiet', '--orphan', 'vendor')
+            Set-FixtureFile -Repo $repo -Path 'vendor/readme.txt' -Text "vendored`n"
+            $null   = Save-FixtureCommit -Repo $repo -Message 'chore: vendor'
+            $null   = Invoke-FixtureGit -Repo $repo -Argument @('switch', '--quiet', 'work')
+            $null   = Invoke-FixtureGit -Repo $repo -Argument @('merge', '--quiet', '--allow-unrelated-histories', '--no-edit', 'vendor')
+            $result = Invoke-FixtureGate -Repo $repo -Argument @('-Changed')
+            $result.Text | Should -Match '\[PASS\] GK03 analyzer : no changed files to analyze \(0 of 1\); other files not analyzed'
+            $result.ExitCode | Should -Be 0
+        }
+
+        It 'analyzes every file when the change touches the kit''s Invoke-Gate.ps1 or GateLib.ps1' {
+            foreach ($file in 'Invoke-Gate.ps1', (Join-Path -Path 'Lib' -ChildPath 'GateLib.ps1')) {
+                $repo = New-ChangedRepo -Name "changedkit$([guid]::NewGuid().ToString('N').Substring(0, 6))"
+                $path = Join-Path -Path $repo -ChildPath 'tools' -AdditionalChildPath 'gate', 'Scripts', $file
+                Add-Content -LiteralPath $path -Value '# touched' -Encoding UTF8
+                $result = Invoke-FixtureGate -Repo $repo -Argument @('-Changed', '-Base', 'main')
+                $result.Text | Should -Match "-Changed analyzed every file: the change touches tools/gate/Scripts/$($file.Replace('\', '/'))"
+                $result.ExitCode | Should -Be 1
+            }
+        }
+        It 'analyzes every file, and says why, when the repository has no commits or the base is not a commit' {
+            $repo = New-FixtureRepo -Name 'changednocommit' -Config $script:changedConfig
+            Set-FixtureFile -Repo $repo -Path 'source/Get-Thing.ps1' -Text $script:dirtyText
+            $result = Invoke-FixtureGate -Repo $repo -Argument @('-Changed')
+            $result.Text | Should -Match '-Changed analyzed every file: no commits yet'
+            $result.Text | Should -Match 'source/Get-Thing.ps1:\d+ Measure-AN008UsePSItem'
+            $result.ExitCode | Should -Be 1
+
+            $repo   = New-ChangedRepo -Name 'changedbadbase'
+            $result = Invoke-FixtureGate -Repo $repo -Argument @('-Changed', '-Base', 'nosuchbranch')
+            $result.Text | Should -Match '-Changed analyzed every file: no merge base between HEAD and nosuchbranch'
+            $result.ExitCode | Should -Be 1
+        }
+    }
+
     Context 'GK05 to GK07 secrets, commits and messages' {
 
         It 'SE-001 fails a secret in the working tree' {

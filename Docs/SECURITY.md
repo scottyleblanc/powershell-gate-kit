@@ -2,10 +2,10 @@
 
 | Item | Value |
 |---|---|
-| Version | 0.2.1 (tagged on merge) |
+| Version | 0.3.0 (tagged on merge) |
 | Last audit | not yet audited |
 | Findings resolved | none recorded |
-| Tests | 217 static tests |
+| Tests | 240 static tests |
 
 ## 1. Secret scanning
 
