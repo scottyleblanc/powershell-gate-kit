@@ -15,8 +15,9 @@
       GK01 config       gate.config.psd1 is present and valid (CF-001 to CF-005)
       GK02 tools        PSScriptAnalyzer 1.25.0, gitleaks 8.30.1, Pester 5 and git
       GK03 analyzer     PSScriptAnalyzer with the kit's settings and rules over the
-                        folders in Analyzer.Paths. A finding the repository's baseline
-                        does not hold fails (AN-001 to AN-018)
+                        folders in Analyzer.Paths; with -Changed, over the changed
+                        files in them only. A finding the repository's baseline does
+                        not hold fails (AN-001 to AN-018)
       GK04 static       The Pester tests in the StaticTests folder (ST-001)
       GK05 secrets      gitleaks over the working tree (SE-001)
       GK06 commits      gitleaks over every commit not yet on a remote (SE-002)
@@ -75,6 +76,15 @@
     passes -Quick; CI does not, so every pull request runs every check (DEC-011,
     DEC-020).
 
+.PARAMETER Changed
+    Run GK03 over the changed files only: those the commits in the GK06 range touch
+    (not yet on a remote, or with -Base the commits the branch adds), staged and
+    unstaged changes, and untracked files. Baseline entries for other files are left
+    out. GK03 analyzes every file instead, and says why, when the repository has no
+    commits, when git cannot list the changes, or when the change touches the kit's
+    Analyzer folder, the baseline or gate.config.psd1. For local runs only; CI does
+    not pass it, so every pull request analyzes every file (DEC-027).
+
 .PARAMETER Timestamp
     Start every line the gate prints with the UTC time, as yyyy-MM-ddTHH:mm:ssZ, and
     end each [PASS] and [FAIL] line with how long that check took, in seconds. The CI
@@ -90,6 +100,11 @@
     pwsh -NoProfile -File ./tools/gate/Scripts/Invoke-Gate.ps1 -Quick
 
     Runs every check except those the Quick key lists. This is what the pre-push hook runs.
+
+.EXAMPLE
+    pwsh -NoProfile -File ./tools/gate/Scripts/Invoke-Gate.ps1 -Changed
+
+    Runs every check, with the analyzer over the changed files only.
 
 .EXAMPLE
     pwsh -NoProfile -File ./tools/gate/Scripts/Invoke-Gate.ps1 -Unit -Base origin/main
@@ -119,6 +134,9 @@ param(
 
     [Parameter()]
     [switch]$Quick,
+
+    [Parameter()]
+    [switch]$Changed,
 
     [Parameter()]
     [switch]$Timestamp
@@ -250,8 +268,23 @@ elseif ($null -eq $analyzerModule) {
 }
 else {
     Import-Module -Name PSScriptAnalyzer -RequiredVersion $requiredAnalyzer
+
+    # DEC-027: with -Changed, the changed files only, unless the change can alter the
+    # findings of any file; then every file, and the summary says why.
+    $analyzerParams = @{ RepoRoot = $repoRoot; KitRoot = $kitRoot; Config = $config }
+    $changedNote    = ''
+    if ($Changed) {
+        $changedFiles = if ($null -eq $git) { [PSCustomObject]@{ Paths = @(); Problem = 'git is not on PATH' } } else { Get-GateChangedPath -Git $git.Source -RepoRoot $repoRoot -Base $Base }
+        $kitFolder    = [System.IO.Path]::GetRelativePath($repoRoot, $kitRoot).Replace('\', '/')
+        $analyzerKeys = @(if ($kitFolder -eq '.') { 'Analyzer/' } else { "$kitFolder/Analyzer/" }; 'gate.config.psd1'; 'Gate/gate.config.psd1'; [string]$config.Analyzer.Baseline)
+        $wideChange   = @(Select-GateChangedPath -Changed $changedFiles.Paths -Inputs @($analyzerKeys | Where-Object { $PSItem }))
+        if ($changedFiles.Problem) { $changedNote = "; -Changed analyzed every file: $($changedFiles.Problem)" }
+        elseif ($wideChange.Count -gt 0) { $changedNote = "; -Changed analyzed every file: the change touches $($wideChange[0])" }
+        else { $analyzerParams['Path'] = $changedFiles.Paths }
+    }
+
     try {
-        $analysis = Invoke-GateAnalyzer -RepoRoot $repoRoot -KitRoot $kitRoot -Config $config
+        $analysis = Invoke-GateAnalyzer @analyzerParams
     }
     catch {
         # Fail closed: an analysis that did not finish does not pass, and the later
@@ -261,11 +294,21 @@ else {
 }
 if ($null -ne $analysis) {
     $baselineFile = if ($config.Analyzer.Baseline) { Resolve-GatePath -RepoRoot $repoRoot -RelativePath $config.Analyzer.Baseline } else { '' }
-    $compared     = Compare-AnalyzerBaseline -Findings $analysis.Findings -BaselineFile $baselineFile
+    $partial      = $analyzerParams.ContainsKey('Path')
+    $compareParams = @{ Findings = $analysis.Findings; BaselineFile = $baselineFile }
+    if ($partial) { $compareParams['Scope'] = $analysis.Paths }
+    $compared     = Compare-AnalyzerBaseline @compareParams
     $detail       = @($compared.New | ForEach-Object { "$($PSItem.Path):$($PSItem.Line) $($PSItem.Rule): $($PSItem.Message)" })
-    $summary      = if ($analysis.FileCount -eq 0) { 'no files to analyze' } else { "$($compared.New.Count) new finding(s) over $($analysis.FileCount) files" }
+    $summary      = if ($partial) {
+        if ($analysis.FileCount -eq 0) { "no changed files to analyze (0 of $($analysis.TotalCount))" }
+        else { "$($compared.New.Count) new finding(s) over $($analysis.FileCount) changed of $($analysis.TotalCount) files" }
+    }
+    elseif ($analysis.FileCount -eq 0) { 'no files to analyze' }
+    else { "$($compared.New.Count) new finding(s) over $($analysis.FileCount) files" }
     if ($compared.Held -gt 0) { $summary += "; $($compared.Held) held by the baseline" }
     if ($compared.Shrinkable.Count -gt 0) { $summary += "; the baseline can shrink for $($compared.Shrinkable.Count) file and rule pair(s): run $kitPath/Scripts/Update-AnalyzerBaseline.ps1" }
+    if ($partial) { $summary += '; CI analyzes every file' }
+    $summary += $changedNote
     Add-Result -Id 'GK03' -Name 'analyzer' -Passed ($compared.New.Count -eq 0) -Summary $summary -Detail $detail
 }
 

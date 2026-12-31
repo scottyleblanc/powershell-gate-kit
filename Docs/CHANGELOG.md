@@ -8,6 +8,10 @@ All notable changes to this kit are recorded here. The format follows
 
 ### Added
 
+- `Invoke-Gate.ps1 -Changed`: GK03 analyzes only the files the change touches, and
+  leaves the baseline entries of other files out. It analyzes every file, and says
+  why, when the change touches the analyzer settings, the baseline or the config.
+  For local runs; CI does not pass it (DEC-027).
 - KT-002 (`Tests/KitVersion.Tests.ps1`): the `Version` row in `README.md` and
   `Docs/SECURITY.md` names the `ModuleVersion` in `Gate/version.psd1`.
 

@@ -474,3 +474,26 @@ differs from the manifest; when git cannot list them, it fails closed.
 
 **Enforced by:** the gate tests under "GK09 version" for `Version.Unreleased`, and the
 CF-003 test for the key with `Version.FromCommits`.
+
+## DEC-027 — -Changed analyzes the changed files only, for local runs
+
+`Invoke-Gate.ps1 -Changed` runs GK03 over the files under `Analyzer.Paths` that the
+change touches: the files the commits in the GK06 range changed, staged and unstaged
+changes, and untracked files. Baseline entries for other files are left out of the
+comparison. GK03 analyzes every file, and its summary says why, when the repository
+has no commits, when git cannot list the changes, or when the change touches the
+kit's `Analyzer` folder, the baseline or `gate.config.psd1`. A partial run's summary
+ends with "CI analyzes every file". The CI templates and the pre-push hook do not pass
+it.
+
+**Why:** GK03 runs PSScriptAnalyzer once per file, and on a large repository that
+takes minutes while a change touches a handful of files. The findings of one file do
+not depend on another, so analyzing the changed files finds every new finding the
+change brings, except when the rules, the settings or the baseline change; those
+cases fall back to every file. Leaving out the baseline entries of files not analyzed
+keeps those files from being reported as shrinkable. CI still analyzes every file, so
+nothing a partial run misses reaches a merge.
+
+**Rules out:** `-Changed` in CI; a `Quick` entry for it; a cache of earlier findings.
+
+**Enforced by:** the gate tests under "GK03 analyzer with -Changed".

@@ -356,11 +356,18 @@ function Invoke-GateAnalyzer {
         The kit's root folder (the parent of Scripts\).
     .PARAMETER Config
         The config returned by Import-GateConfig.
+    .PARAMETER Path
+        Repository-relative paths, '/' separated. When given, only the files under
+        Analyzer.Paths that it names are analyzed (DEC-027); an empty list analyzes
+        none. Omitted, every file is analyzed.
     .EXAMPLE
         $analysis = Invoke-GateAnalyzer -RepoRoot $repoRoot -KitRoot $kitRoot -Config $read.Config
+    .EXAMPLE
+        $analysis = Invoke-GateAnalyzer -RepoRoot $repoRoot -KitRoot $kitRoot -Config $config -Path $changed.Paths
     .OUTPUTS
-        PSCustomObject with FileCount and Findings; each finding has Path (relative,
-        '/' separated), Line, Rule and Message.
+        PSCustomObject with FileCount (the files analyzed), TotalCount (the files under
+        Analyzer.Paths), Paths (the files analyzed, relative and '/' separated) and
+        Findings; each finding has Path, Line, Rule and Message.
     .NOTES
         Tries a file again when PSScriptAnalyzer throws while it loads the custom
         rules, up to three times.
@@ -378,7 +385,11 @@ function Invoke-GateAnalyzer {
 
         [Parameter(Mandatory)]
         [ValidateNotNull()]
-        [System.Collections.IDictionary]$Config
+        [System.Collections.IDictionary]$Config,
+
+        [Parameter()]
+        [AllowEmptyCollection()]
+        [string[]]$Path
     )
 
     Set-StrictMode -Version Latest
@@ -401,6 +412,15 @@ function Invoke-GateAnalyzer {
                 @($Config.Analyzer.Exclude | Where-Object { $name -like $PSItem }).Count -eq 0
             } | Sort-Object -Property FullName -Unique)
     }
+    $totalCount = $files.Count
+
+    # DEC-027: with -Path, only the named files. Compared without case, as git and the
+    # file system may spell a path differently on Windows.
+    if ($PSBoundParameters.ContainsKey('Path')) {
+        $wanted = [System.Collections.Generic.HashSet[string]]::new([string[]]@($Path | Where-Object { $PSItem }), [System.StringComparer]::OrdinalIgnoreCase)
+        $files  = @($files | Where-Object { $wanted.Contains([System.IO.Path]::GetRelativePath($RepoRoot, $PSItem.FullName).Replace('\', '/')) })
+    }
+    $relativePaths = @($files | ForEach-Object { [System.IO.Path]::GetRelativePath($RepoRoot, $PSItem.FullName).Replace('\', '/') })
 
     # Folder prefixes ('scripts/') and the rules not reported under each. A prefix is
     # text compared with a relative path, not a path, so it is not built with Join-Path.
@@ -439,7 +459,7 @@ function Invoke-GateAnalyzer {
             }
         })
 
-    [PSCustomObject]@{ FileCount = $files.Count; Findings = $findings }
+    [PSCustomObject]@{ FileCount = $files.Count; TotalCount = $totalCount; Paths = $relativePaths; Findings = $findings }
 }
 
 function Compare-AnalyzerBaseline {
@@ -456,8 +476,14 @@ function Compare-AnalyzerBaseline {
         The findings from Invoke-GateAnalyzer.
     .PARAMETER BaselineFile
         The baseline file, or an empty string for none.
+    .PARAMETER Scope
+        The files that were analyzed, repository-relative and '/' separated. When
+        given, baseline entries for other files are left out, so a file that was not
+        analyzed is not reported as shrinkable (DEC-027). Omitted, every entry counts.
     .EXAMPLE
         $compared = Compare-AnalyzerBaseline -Findings $analysis.Findings -BaselineFile $baselinePath
+    .EXAMPLE
+        $compared = Compare-AnalyzerBaseline -Findings $analysis.Findings -BaselineFile $baselinePath -Scope $analysis.Paths
     .OUTPUTS
         PSCustomObject with New (findings that fail), Held (the count the baseline
         holds) and Shrinkable (file and rule pairs with fewer findings than the
@@ -474,15 +500,25 @@ function Compare-AnalyzerBaseline {
 
         [Parameter(Mandatory)]
         [AllowEmptyString()]
-        [string]$BaselineFile
+        [string]$BaselineFile,
+
+        [Parameter()]
+        [AllowEmptyCollection()]
+        [string[]]$Scope
     )
 
     Set-StrictMode -Version Latest
     $ErrorActionPreference = 'Stop'
 
+    $inScope = $null
+    if ($PSBoundParameters.ContainsKey('Scope')) {
+        $inScope = [System.Collections.Generic.HashSet[string]]::new([string[]]@($Scope | Where-Object { $PSItem }), [System.StringComparer]::OrdinalIgnoreCase)
+    }
+
     $allowed = @{}
     if ($BaselineFile) {
         foreach ($entry in @((Import-PowerShellDataFile -LiteralPath $BaselineFile).Findings)) {
+            if ($null -ne $inScope -and -not $inScope.Contains([string]$entry.Path)) { continue }
             $allowed["$($entry.Path)|$($entry.Rule)"] = [int]$entry.Count
         }
     }
@@ -542,6 +578,72 @@ function Select-GateChangedPath {
         $covered = @($Inputs | Where-Object { $PSItem -and ($path -eq $PSItem -or ($PSItem.EndsWith('/') -and $path.StartsWith($PSItem))) })
         if ($covered.Count -gt 0) { $path }
     }
+}
+
+function Get-GateChangedPath {
+    <#
+    .SYNOPSIS
+        Lists the files a local change touches, for GK03 with -Changed (DEC-027).
+    .DESCRIPTION
+        Returns every path that a commit in the range changed, every staged or
+        unstaged change against HEAD, and every untracked file git does not ignore.
+        Without a base, the range is the commits not yet on a remote; with one, the
+        commits the branch adds to it. Merge commits list their changes against each
+        parent, so a merge adds paths rather than hides them. A path deleted from the
+        working tree is still listed; the analyzer finds no file for it.
+    .PARAMETER Git
+        The git executable.
+    .PARAMETER RepoRoot
+        The repository root.
+    .PARAMETER Base
+        The branch a pull request merges into, as a git revision, or an empty string.
+    .EXAMPLE
+        $changed = Get-GateChangedPath -Git $git.Source -RepoRoot $repoRoot -Base $Base
+    .OUTPUTS
+        PSCustomObject with Paths (repository-relative, '/' separated, unique) and
+        Problem: $null, or why the list cannot be trusted. When Problem is set, Paths
+        is empty and the caller analyzes every file.
+    .NOTES
+        Fails closed: any git error sets Problem.
+    #>
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    param(
+        [Parameter(Mandatory)]
+        [ValidateNotNullOrEmpty()]
+        [string]$Git,
+
+        [Parameter(Mandatory)]
+        [ValidateNotNullOrEmpty()]
+        [string]$RepoRoot,
+
+        [Parameter(Mandatory)]
+        [AllowEmptyString()]
+        [string]$Base
+    )
+
+    Set-StrictMode -Version Latest
+    $ErrorActionPreference = 'Stop'
+
+    $common = @('-C', $RepoRoot, '-c', 'core.quotepath=false')
+
+    $null = & $Git @common rev-parse --verify --quiet 'HEAD^{commit}' 2>$null
+    if ($LASTEXITCODE -ne 0) { return [PSCustomObject]@{ Paths = @(); Problem = 'no commits yet' } }
+
+    $range = if ($Base) { @('HEAD', '--not', $Base) } else { @('HEAD', '--not', '--remotes') }
+    $lists = @(
+        , (@('log', '-m', '--name-only', '--format=') + $range)
+        , @('diff', '--name-only', 'HEAD')
+        , @('ls-files', '--others', '--exclude-standard')
+    )
+    $paths = [System.Collections.Generic.List[string]]::new()
+    foreach ($list in $lists) {
+        $out = @(& $Git @common @list 2>$null)
+        if ($LASTEXITCODE -ne 0) { return [PSCustomObject]@{ Paths = @(); Problem = 'git could not list the changed files' } }
+        foreach ($line in $out) { if ("$line".Trim()) { $paths.Add("$line".Trim()) } }
+    }
+
+    [PSCustomObject]@{ Paths = @($paths | Sort-Object -Unique); Problem = $null }
 }
 
 function Get-GateNextVersion {
