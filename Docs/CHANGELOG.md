@@ -6,6 +6,8 @@ All notable changes to this kit are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-31
+
 ### Added
 
 - `Invoke-Gate.ps1 -Changed`: GK03 analyzes only the files the change touches, and
